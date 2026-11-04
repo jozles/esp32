@@ -1,79 +1,61 @@
 #include <stdint.h>
-#include <string.h>
-#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
-#include "esp_attr.h"
 #include "esp_err.h"
-#include "esp_heap_caps.h"
-#include "driver/gpio.h"
-#include "driver/spi_slave.h"
-#include "soc/soc.h"
-#include "soc/gpio_reg.h"
+#include "driver/uart.h"
 #include "const.h"
+#include "packet.h"
 #include "link.h"
 
-static spi_slave_transaction_t  trans[LNK_NB_RX_BUF];
-static spi_slave_transaction_t* cur;
-
-// Called by the driver (interrupt) when a buffer is armed: the Pico may send.
-static void IRAM_ATTR post_setup(spi_slave_transaction_t* t)
-{
-    WRITE_PERI_REG(GPIO_OUT_W1TS_REG, 1u << LNK_PIN_READY);
-}
-
-// Called by the driver (interrupt) when CS goes high at the end of an order.
-static void IRAM_ATTR post_trans(spi_slave_transaction_t* t)
-{
-    WRITE_PERI_REG(GPIO_OUT_W1TC_REG, 1u << LNK_PIN_READY);
-}
+static pkt_parser_t parser;
+static uint8_t      chunk[256];                 // bytes read from the driver, not yet parsed
+static int          chunk_len, chunk_pos;
+static uint32_t     nb_err;
 
 void link_init(void)
 {
-    gpio_config_t rdy = { .pin_bit_mask = 1ULL << LNK_PIN_READY, .mode = GPIO_MODE_OUTPUT };
-    ESP_ERROR_CHECK(gpio_config(&rdy));
-    gpio_set_level(LNK_PIN_READY, 0);
-
-    // defined levels when the Pico is not connected
-    gpio_set_pull_mode(LNK_PIN_CS, GPIO_PULLUP_ONLY);
-    gpio_set_pull_mode(LNK_PIN_SCLK, GPIO_PULLDOWN_ONLY);
-    gpio_set_pull_mode(LNK_PIN_MOSI, GPIO_PULLDOWN_ONLY);
-
-    spi_bus_config_t bus = {
-        .mosi_io_num = LNK_PIN_MOSI,
-        .miso_io_num = -1,                      // the ESP never answers
-        .sclk_io_num = LNK_PIN_SCLK,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
+    uart_config_t cfg = {
+        .baud_rate = LNK_UART_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_RTS,      // RTS raised when the reception memory is full
+        .rx_flow_ctrl_thresh = LNK_RTS_THRESH,
+        .source_clk = UART_SCLK_DEFAULT,
     };
-    spi_slave_interface_config_t slv = {
-        .mode = LNK_SPI_MODE,
-        .spics_io_num = LNK_PIN_CS,
-        .queue_size = LNK_NB_RX_BUF,
-        .flags = 0,
-        .post_setup_cb = post_setup,
-        .post_trans_cb = post_trans,
-    };
-    ESP_ERROR_CHECK(spi_slave_initialize(LNK_HOST, &bus, &slv, SPI_DMA_CH_AUTO));
-
-    for (int i = 0; i < LNK_NB_RX_BUF; i++) {
-        uint8_t* b = heap_caps_malloc(LNK_RX_BUF_SIZE, MALLOC_CAP_DMA);
-        if (b == NULL) abort();
-        memset(&trans[i], 0, sizeof trans[i]);
-        trans[i].length = LNK_RX_BUF_SIZE * 8;  // in bits
-        trans[i].rx_buffer = b;
-        trans[i].tx_buffer = NULL;
-        ESP_ERROR_CHECK(spi_slave_queue_trans(LNK_HOST, &trans[i], portMAX_DELAY));
-    }
+    ESP_ERROR_CHECK(uart_param_config(LNK_UART_NUM, &cfg));
+    ESP_ERROR_CHECK(uart_set_pin(LNK_UART_NUM, UART_PIN_NO_CHANGE, LNK_PIN_RX, LNK_PIN_RTS, UART_PIN_NO_CHANGE));
+    ESP_ERROR_CHECK(uart_driver_install(LNK_UART_NUM, LNK_UART_RXBUF, 0, 0, NULL, 0));
+    pkt_init(&parser);
 }
 
 void link_wait(const uint8_t** buf, int* len)
 {
-    ESP_ERROR_CHECK(spi_slave_get_trans_result(LNK_HOST, &cur, portMAX_DELAY));
-    *buf = cur->rx_buffer;
-    *len = cur->trans_len / 8;                  // bits received -> bytes
+    for (;;) {
+        if (chunk_pos >= chunk_len) {
+            // wait for one byte, then take whatever else is already there
+            int n = uart_read_bytes(LNK_UART_NUM, chunk, 1, pdMS_TO_TICKS(LNK_GAP_MS));
+            if (n <= 0) {
+                if (parser.state != PKT_ST_SYNC) {      // silence inside a packet: drop it
+                    pkt_init(&parser);
+                    nb_err++;
+                }
+                continue;
+            }
+            size_t avail = 0;
+            uart_get_buffered_data_len(LNK_UART_NUM, &avail);
+            if (avail > sizeof chunk - 1) avail = sizeof chunk - 1;
+            if (avail) n += uart_read_bytes(LNK_UART_NUM, chunk + 1, avail, 0);
+            chunk_len = n;
+            chunk_pos = 0;
+        }
+        int r = pkt_feed(&parser, chunk[chunk_pos++]);
+        if (r > 0) {                            // parser.buf stays valid until the next call
+            *buf = parser.buf;
+            *len = r;
+            return;
+        }
+        if (r < 0) nb_err++;
+    }
 }
 
-void link_release(void)
-{
-    ESP_ERROR_CHECK(spi_slave_queue_trans(LNK_HOST, cur, portMAX_DELAY));
-}
+uint32_t link_errors(void) { return nb_err; }

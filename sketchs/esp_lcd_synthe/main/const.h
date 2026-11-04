@@ -1,6 +1,8 @@
 #ifndef CONST_H
 #define CONST_H
 
+#define VERSION "1.0"
+
 // ---------- Screen (landscape) ----------
 #define SCREEN_W            320
 #define SCREEN_H            240
@@ -22,67 +24,78 @@
 #define LCD_MIRROR_X        0           // change these two if the picture is mirrored
 #define LCD_MIRROR_Y        1
 
-// ---------- SPI link from the Pico (slave on SPI3, connector P3) ----------
-#define LNK_HOST            SPI3_HOST
-#define LNK_PIN_SCLK        18
-#define LNK_PIN_MOSI        23
-#define LNK_PIN_CS          27
-#define LNK_PIN_READY       22          // handshake on P4: high = ready to receive
-#define LNK_SPI_MODE        0
-#define LNK_NB_RX_BUF       4
+// ---------- Link from the Pico: UART2, RX on IO35 (P3), "ready" (RTS) on IO22 (P3/CN1) ----------
+#define LNK_UART_NUM        UART_NUM_2
+#define LNK_PIN_RX          35          // from the Pico TX (GP16)
+#define LNK_PIN_RTS         22          // to the Pico CTS (GP18): low = ready to receive
+#define LNK_UART_BAUD       4000000     // 2000000 if errors appear (same value on the Pico)
+#define LNK_UART_RXBUF      8192        // driver reception memory (bytes)
+#define LNK_RTS_THRESH      100         // hardware FIFO level that raises RTS (max 127)
+#define LNK_GAP_MS          20          // silence inside a packet: packet dropped, resync
 
 // Same values as in the Pico const.h
+// packet: LNK_SYNC, length of the orders (2 bytes, low first), orders, sum of the order bytes (8 bits)
+#define LNK_SYNC            0xA5
+#define LNK_PKT_MAX         2048        // largest orders part of a packet (bytes)
 #define LNK_CMD_TEXT        'T'
 #define LNK_CMD_FONT        'P'
 #define LNK_CMD_POS         'A'
 #define LNK_CMD_CLEAR       'C'
 #define LNK_CMD_COLOR       'K'
 #define LNK_CMD_GRAPH       'G'
+#define LNK_CMD_ZONE        'Z'         // scrolling zone: y (2 bytes), lines (1), pitch in pixels (1)
+#define LNK_CMD_UP          'U'         // scroll up, new line (UTF-8 text) written at the bottom
+#define LNK_CMD_DOWN        'D'         // scroll down, new line written at the top
 #define LNK_FONT_MAX        4           // P: size multiplier 1..4 (16, 32, 48, 64 px high)
 #define LNK_HDR_SIZE        3
 #define LNK_TEXT_MAX        160
 #define LNK_GRAPH_MAX_PIX   320
 #define LNK_GRAPH_PIX_SIZE  6
-#define LNK_PAD4(n)         (((n) + 3u) & ~3u)
-#define LNK_GRAPH_BUF_SIZE  LNK_PAD4(LNK_HDR_SIZE + LNK_GRAPH_MAX_PIX * LNK_GRAPH_PIX_SIZE)
-#define LNK_RX_BUF_SIZE     LNK_GRAPH_BUF_SIZE  // largest order: 1924 bytes
+#define LNK_SCROLL_MAX_LINES 15         // 240 / 16
+
+// Packet parser states and results
+#define PKT_ST_SYNC         0
+#define PKT_ST_LEN_LO       1
+#define PKT_ST_LEN_HI       2
+#define PKT_ST_DATA         3
+#define PKT_ST_SUM          4
+#define PKT_NONE            0           // more bytes needed
+#define PKT_ERR_LEN         (-1)        // length 0 or too large
+#define PKT_ERR_SUM         (-2)        // wrong sum
 
 // Decoder return codes
 #define DEC_OK              0
 #define DEC_ERR_SHORT       (-1)        // fewer than 3 bytes received
 #define DEC_ERR_TRUNC       (-2)        // n larger than the received data
 #define DEC_ERR_LEN         (-3)        // n does not match the command
-#define DEC_ERR_VALUE       (-4)        // invalid parameter (font number...)
+#define DEC_ERR_VALUE       (-4)        // invalid parameter (font number, zone...)
 #define DEC_ERR_UNKNOWN     (-5)        // unknown command letter, order skipped
 
-// ---------- Font ----------
-#define FONT_H              16
+// ---------- Font (fixed width) ----------
+#define CHAR_W              8           // character cell width at size 1 (pixels)
+#define CHAR_H              16          // character cell height at size 1 (pixels)
 #define FONT_FIRST          32
 #define FONT_LAST           126
 #define FONT_REPLACE        '?'         // shown for characters not in the font
 
 // ---------- Drawing buffer: full width, largest font height ----------
-#define LINE_BUF_PIX        (SCREEN_W * FONT_H * LNK_FONT_MAX)
+#define LINE_BUF_PIX        (SCREEN_W * CHAR_H * LNK_FONT_MAX)
 
-// ---------- RGB565 colours ----------
-#define RGB565(r, g, b)     ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+// ---------- Colours, as displayed by this panel (BGR order: blue in the high bits, red in the low bits) ----------
+#define RGB565(r, g, b)     ((uint16_t)((((b) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((r) >> 3)))
 #define SWAP16(c)           ((uint16_t)((((c) & 0xFF) << 8) | (((c) >> 8) & 0xFF)))  // ST7789 wants high byte first
 #define COL_BLACK           0x0000
 #define COL_WHITE           0xFFFF
-#define COL_RED             0xF800
+#define COL_RED             0x001F
 #define COL_GREEN           0x07E0
-#define COL_BLUE            0x001F
-#define COL_YELLOW          0xFFE0
-#define COL_CYAN            0x07FF
+#define COL_BLUE            0xF800
+#define COL_YELLOW          0x07FF
+#define COL_CYAN            0xFFE0
 #define COL_MAGENTA         0xF81F
 #define COL_GREY            0x7BEF
-#define COL_ORANGE          0xFDA0
+#define COL_ORANGE          0x05BF
 #define DEF_FG              COL_WHITE
 #define DEF_BG              COL_BLACK
 
 // ---------- Misc ----------
-#define BOOT_TEST           1           // 1: draw the character set at power-up
-#define STATS_PERIOD_US     5000000     // console statistics every 5 s
-#define ERR_PRINT_MAX       20          // decoding errors printed in full
-
-#endif
+#define BOOT_TEST           1

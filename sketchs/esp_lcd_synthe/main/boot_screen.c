@@ -14,7 +14,7 @@ int frame_build(uint8_t* buf, char cmd, const uint8_t* data, int n)
     return LNK_HDR_SIZE + n;
 }
 
-static uint8_t frame[LNK_PAD4(LNK_HDR_SIZE + LNK_TEXT_MAX)];
+static uint8_t frame[LNK_HDR_SIZE + LNK_TEXT_MAX];
 
 static void send(char cmd, const uint8_t* data, int n)
 {
@@ -39,7 +39,16 @@ void boot_screen(void)
     send(LNK_CMD_COLOR, col, 4);
     send(LNK_CMD_CLEAR, clr, 8);
     font(1);
-    pos(2, 2);   text("!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLM");
+
+    uint16_t h=(SCREEN_H-CHAR_H)/2-CHAR_H;
+    const char* t={"ESP32_TFT_SYNTH\0"};
+    pos((SCREEN_W-strlen(t)*CHAR_W)/2,h);
+    text(t);
+
+    t = "v" VERSION " ready";
+    pos((SCREEN_W-strlen(t)*CHAR_W)/2,h+CHAR_H); 
+    text(t);
+    /*pos(2, 2);   text("!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLM");
     pos(2, 22);  text("NOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz");
     pos(2, 42);  text("{|}~");
     pos(2, 62);  text("é è ê ë à â ä î ï ô ö ù û ü ÿ ç  ² ° £ ¤ µ § € ¨ `");
@@ -47,7 +56,7 @@ void boot_screen(void)
     pos(2, 102); text("Ré#4 Volume 85 %  Mémoire n°12 (été)");
     font(2);
     pos(2, 126); text("Ré 440 Hz  à 85 %");
-    pos(2, 162); text("àéèçù §€µ²° £");
+    pos(2, 162); text("àéèçù §€µ²° £");*/
     font(1);
     pos(2, 218); text("En attente du Pico...");
 }

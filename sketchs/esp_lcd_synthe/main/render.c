@@ -34,8 +34,8 @@ static uint32_t utf8_next(const uint8_t* s, int n, int* i)
     return cp;
 }
 
-// Draws the text in one transfer, clipped to the screen; returns the new x.
-int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, uint16_t bg)
+// Draws the text in one transfer, clipped to the screen and to max_h rows; returns the new x.
+int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, uint16_t bg, int max_h)
 {
     const glyph_t* g[LNK_TEXT_MAX];
     int nb = 0, tw = 0, i = 0;
@@ -47,8 +47,9 @@ int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, u
     }
     int new_x = x + tw;
     if (tw > SCREEN_W - x) tw = SCREEN_W - x;   // clip right edge
-    int h = FONT_H * scale;
+    int h = CHAR_H * scale;
     if (h > SCREEN_H - y) h = SCREEN_H - y;     // clip bottom edge
+    if (h > max_h) h = max_h;
     if (tw <= 0 || h <= 0) return new_x;
 
     uint16_t f = SWAP16(fg), b = SWAP16(bg);

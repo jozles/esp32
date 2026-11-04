@@ -18,11 +18,11 @@ void app_main(void)
     decoder_init();
 #if BOOT_TEST
     boot_screen();
-    lcd_wait_idle();
+    lcd_wait_idle();                    // the last transfer must end before the SPI slave setup
 #endif
     link_init();
-    printf("lcd_link ready: %d buffers of %d bytes, LCD %d MHz\n",
-           LNK_NB_RX_BUF, LNK_RX_BUF_SIZE, LCD_SPI_FREQ / 1000000);
+    printf("lcd_link ready: UART %d bit/s, RX IO%d, RTS IO%d, LCD %d MHz\n",
+           LNK_UART_BAUD, LNK_PIN_RX, LNK_PIN_RTS, LCD_SPI_FREQ / 1000000);
 
     uint32_t nb_orders = 0, nb_err = 0, nb_printed = 0;
     int64_t  t_max = 0, next = esp_timer_get_time() + STATS_PERIOD_US;
@@ -37,7 +37,6 @@ void app_main(void)
         int64_t dt = esp_timer_get_time() - t0;
         uint8_t cmd = len > 0 ? buf[0] : 0;
         int n = len >= LNK_HDR_SIZE ? (buf[1] | (buf[2] << 8)) : -1;
-        link_release();
 
         nb_orders += nb;
         if (dt > t_max) t_max = dt;
@@ -49,8 +48,8 @@ void app_main(void)
             }
         }
         if (esp_timer_get_time() >= next) {     // printed only when orders arrive
-            printf("orders=%" PRIu32 " errors=%" PRIu32 " max_time=%" PRId64 " us\n",
-                   nb_orders, nb_err, t_max);
+            printf("orders=%" PRIu32 " order errors=%" PRIu32 " link errors=%" PRIu32 " max_time=%" PRId64 " us\n",
+                   nb_orders, nb_err, link_errors(), t_max);
             t_max = 0;
             next = esp_timer_get_time() + STATS_PERIOD_US;
         }
