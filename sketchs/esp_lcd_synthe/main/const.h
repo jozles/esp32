@@ -1,7 +1,7 @@
 #ifndef CONST_H
 #define CONST_H
 
-#define VERSION "1.0"
+#define VERSION "1.1"
 
 // ---------- Screen (landscape) ----------
 #define SCREEN_W            320
@@ -52,6 +52,16 @@
 #define LNK_GRAPH_MAX_PIX   320
 #define LNK_GRAPH_PIX_SIZE  6
 #define LNK_SCROLL_MAX_LINES 15         // 240 / 16
+#define LNK_CMD_BITMAP      'B'         // load a pictogram: number, width, height (1 byte each), then the pixels
+                                        // (1 bit per pixel, leftmost pixel in bit 7, each row starts on a new byte)
+#define LNK_CMD_ICON_AT     'J'         // draw a pictogram: number (1 byte), x, y (top-left corner); text position unchanged
+#define LNK_ICON_BOTTOM     0x01        // in a text, followed by 0x80 + number: pictogram, bottom on the baseline
+#define LNK_ICON_TOP        0x02        // same, top on the top of the character cell
+#define LNK_ICON_MIDDLE     0x03        // same, centred on the cell height (odd remainder at the bottom)
+#define LNK_ICON_FLAG       0x80        // high bit of the byte that follows LNK_ICON_xxx
+#define LNK_ICON_NB         128         // pictograms 0..127
+#define LNK_ICON_MAX_BYTES  512         // pixel bytes of one pictogram
+#define ICON_POOL_BYTES     32768       // memory for all the pictograms
 
 // Packet parser states and results
 #define PKT_ST_SYNC         0
@@ -74,12 +84,22 @@
 // ---------- Font (fixed width) ----------
 #define CHAR_W              8           // character cell width at size 1 (pixels)
 #define CHAR_H              16          // character cell height at size 1 (pixels)
+#define CHAR_BASE           13          // baseline: first row under the letters (8 x 16 font)
+#define CHAR32_W            16          // 16 x 32 font, used for sizes 2 (as is) and 4 (doubled)
+#define CHAR32_H            32
+#define CHAR32_BASE         26          // baseline of the 16 x 32 font
 #define FONT_FIRST          32
 #define FONT_LAST           126
 #define FONT_REPLACE        '?'         // shown for characters not in the font
 
 // ---------- Drawing buffer: full width, largest font height ----------
 #define LINE_BUF_PIX        (SCREEN_W * CHAR_H * LNK_FONT_MAX)
+#define ICON_BUF_PIX        (LNK_ICON_MAX_BYTES * 8)    // parts of a pictogram outside the text line
+
+// ---------- Kinds of items in a text line ----------
+#define ITEM_GLYPH16        0           // 8 x 16 character (sizes 1 and 3)
+#define ITEM_GLYPH32        1           // 16 x 32 character (sizes 2 and 4)
+#define ITEM_ICON           2           // pictogram
 
 // ---------- Colours, as displayed by this panel (BGR order: blue in the high bits, red in the low bits) ----------
 #define RGB565(r, g, b)     ((uint16_t)((((b) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((r) >> 3)))
@@ -99,3 +119,7 @@
 
 // ---------- Misc ----------
 #define BOOT_TEST           1
+#define STATS_PERIOD_US     5000000     // console statistics every 5 s
+#define ERR_PRINT_MAX       20          // decoding errors printed in full
+
+#endif  // CONST_H

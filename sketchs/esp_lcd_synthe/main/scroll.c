@@ -28,9 +28,10 @@ static void draw_line(int i)
     int y = zone_y + i * zone_pitch;
     int h = CHAR_H * l->scale;
     if (h > zone_pitch) h = zone_pitch;
-    int x = render_text(0, y, l->text, l->len, l->scale, l->fg, l->bg, h);
+    if (h < zone_pitch) render_fill(0, y + h, SCREEN_W, zone_pitch - h, l->bg); // gap below it (before
+                                                                                // the text: a pictogram may go into it)
+    int x = render_text(0, y, l->text, l->len, l->scale, l->fg, l->bg, y, y + zone_pitch);
     if (x < SCREEN_W) render_fill(x, y, SCREEN_W - x, h, l->bg);               // rest of the line
-    if (h < zone_pitch) render_fill(0, y + h, SCREEN_W, zone_pitch - h, l->bg); // gap below it
 }
 
 int scroll_push(int up, const uint8_t* s, int n, int scale, uint16_t fg, uint16_t bg)

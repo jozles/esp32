@@ -2,6 +2,7 @@
 #include "const.h"
 #include "render.h"
 #include "scroll.h"
+#include "icons.h"
 #include "decoder.h"
 
 static int      cur_x, cur_y, scale;
@@ -27,7 +28,7 @@ int decoder_process(const uint8_t* buf, int len)
     switch (cmd) {
     case LNK_CMD_TEXT:
         if (n > LNK_TEXT_MAX) return DEC_ERR_LEN;
-        cur_x = render_text(cur_x, cur_y, d, n, scale, fg, bg, SCREEN_H);
+        cur_x = render_text(cur_x, cur_y, d, n, scale, fg, bg, 0, SCREEN_H);
         return DEC_OK;
     case LNK_CMD_FONT:
         if (n != 1) return DEC_ERR_LEN;
@@ -57,6 +58,11 @@ int decoder_process(const uint8_t* buf, int len)
     case LNK_CMD_DOWN:
         if (n > LNK_TEXT_MAX) return DEC_ERR_LEN;
         return scroll_push(cmd == LNK_CMD_UP, d, n, scale, fg, bg);
+    case LNK_CMD_BITMAP:
+        return icon_load(d, n);
+    case LNK_CMD_ICON_AT:
+        if (n != 5) return DEC_ERR_LEN;
+        return render_icon_at(d[0], rd16(d + 1), rd16(d + 3), fg, bg);
     default:
         return DEC_ERR_UNKNOWN;
     }

@@ -1,0 +1,13 @@
+# ESP-IDF build output (regenerated at each build)
+build
+sdkconfig.old
+
+# VS Code settings specific to this PC (COM port, ESP-IDF path)
+.vscode
+.cache
+
+# PC test outputs
+test_pctest_pc
+test_pc.exe
+test_pc.ppm
+.o
