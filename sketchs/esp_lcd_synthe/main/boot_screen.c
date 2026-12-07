@@ -31,6 +31,32 @@ static void text(const char* s) { send(LNK_CMD_TEXT, (const uint8_t*)s, strlen(s
 
 static void font(uint8_t f) { send(LNK_CMD_FONT, &f, 1); }
 
+// Small font (P 0): a full line of 53 characters, then a pictogram, color codes and accents.
+static void boot_small_font(void)
+{
+    static const uint8_t note[3 + 8] = { BOOT_ICON, 8, 8,     // number, width, height
+        0x3F,   // ..######
+        0x21,   // ..#....#
+        0x21,   // ..#....#
+        0x21,   // ..#....#
+        0x21,   // ..#....#
+        0xE7,   // ###..###
+        0xE7,   // ###..###
+        0x00 }; // ........
+    send(LNK_CMD_BITMAP, note, sizeof(note));
+    font(LNK_FONT_SMALL);
+    pos(0, 184); text("01234567890123456789012345678901234567890123456789012");
+    const char line[] = {
+        LNK_ICON_MIDDLE, LNK_ICON_CODE(BOOT_ICON), ' ',
+        LNK_TXT_FG, LNK_PAL_CODE(LNK_PAL_RED), 'V', 'o', 'l', ' ',
+        LNK_TXT_FG, LNK_PAL_CODE(LNK_PAL_YELLOW), LNK_TXT_BG, LNK_PAL_CODE(LNK_PAL_BLUE), '8', '5', ' ', '%',
+        LNK_TXT_KCOL, 0 };
+    char buf[LNK_TEXT_MAX + 1];
+    strcpy(buf, line);
+    strcat(buf, " Ré là Où É Ç ÿ € 5°C 2µs x² £ § ♪");
+    pos(0, 198); text(buf);
+}
+
 // Character set and samples, to check the font on the real screen.
 void boot_screen(void)
 {
@@ -40,13 +66,13 @@ void boot_screen(void)
     send(LNK_CMD_CLEAR, clr, 8);
     font(1);
 
-    uint16_t h=(SCREEN_H-CHAR_H)/2-CHAR_H;
+    uint16_t h=(SCREEN_H-LNK_FONT16_H)/2-LNK_FONT16_H;
     const char* t={"ESP32_TFT_SYNTH\0"};
-    pos((SCREEN_W-strlen(t)*CHAR_W)/2,h);
+    pos((SCREEN_W-strlen(t)*LNK_FONT16_W)/2,h);
     text(t);
 
     t = "v" VERSION " ready";
-    pos((SCREEN_W-strlen(t)*CHAR_W)/2,h+CHAR_H); 
+    pos((SCREEN_W-strlen(t)*LNK_FONT16_W)/2,h+LNK_FONT16_H); 
     text(t);
     /*pos(2, 2);   text("!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLM");
     pos(2, 22);  text("NOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz");
@@ -57,6 +83,7 @@ void boot_screen(void)
     font(2);
     pos(2, 126); text("Ré 440 Hz  à 85 %");
     pos(2, 162); text("àéèçù §€µ²° £");*/
+    boot_small_font();
     font(1);
     pos(2, 218); text("En attente du Pico...");
 }

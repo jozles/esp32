@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "const.h"
+#include "font6.h"
 #include "font2.h"
 #include "font32.h"
 #include "icons.h"
@@ -11,11 +12,19 @@ static uint16_t* line_buf;                      // text and fill strips
 static uint16_t* pix_buf;                       // one cell per graph pixel
 static uint16_t* icon_buf;                      // parts of a pictogram outside the text line
 
+static const uint16_t palette[LNK_PAL_NB] = LNK_PALETTE_INIT;
+
 void render_init(void)
 {
     line_buf = lcd_alloc(LINE_BUF_PIX);
     pix_buf  = lcd_alloc(LNK_GRAPH_MAX_PIX);
     icon_buf = lcd_alloc(ICON_BUF_PIX);
+}
+
+// Height of the character cell of a font (P value 0..4).
+int render_cell_h(int font)
+{
+    return font == LNK_FONT_SMALL ? LNK_FONT6_H : LNK_FONT16_H * font;
 }
 
 // Decodes one UTF-8 character; invalid sequences give FONT_REPLACE.
@@ -40,23 +49,28 @@ static uint32_t utf8_next(const uint8_t* s, int n, int* i)
 }
 
 // Pixel (r, c) of an item; r: row in the character cell, c: column in the item.
-static inline int item_pixel(const text_item_t* it, int r, int c, int scale)
+static inline int item_pixel(const text_item_t* it, int r, int c, int font)
 {
-    if (it->kind == ITEM_GLYPH16)
-        return (((const glyph_t*)it->src)->rows[r / scale] & (0x8000 >> (c / scale))) != 0;
-    if (it->kind == ITEM_GLYPH32) {
-        int k = scale / 2;                      // size 2: as is, size 4: doubled
+    switch (it->kind) {
+    case ITEM_GLYPH6:
+        return (((const glyph6_t*)it->src)->rows[r] & (0x80 >> c)) != 0;
+    case ITEM_GLYPH16:
+        return (((const glyph_t*)it->src)->rows[r / font] & (0x8000 >> (c / font))) != 0;
+    case ITEM_GLYPH32: {
+        int k = font / 2;                       // font 2: as is, font 4: doubled
         return (((const glyph32_t*)it->src)->rows[r / k] & (0x8000 >> (c / k))) != 0;
     }
-    const icon_t* ic = it->src;
-    int ir = r - it->top;
-    if (ir < 0 || ir >= ic->h) return 0;        // cell not covered by the pictogram: bg
-    return icon_pixel(ic, ir, c);
+    default: {
+        const icon_t* ic = it->src;
+        int ir = r - it->top;
+        if (ir < 0 || ir >= ic->h) return 0;    // cell not covered by the pictogram: bg
+        return icon_pixel(ic, ir, c);
+    }
+    }
 }
 
 // Draws rows [r0, r1) (cell rows) of a pictogram that lie outside the character cell.
-static void icon_part(const text_item_t* it, int x, int y, int r0, int r1, int clip_top, int clip_bot,
-                      uint16_t f, uint16_t b)
+static void icon_part(const text_item_t* it, int x, int y, int r0, int r1, int clip_top, int clip_bot)
 {
     const icon_t* ic = it->src;
     if (y + r0 < clip_top) r0 = clip_top - y;
@@ -70,26 +84,48 @@ static void icon_part(const text_item_t* it, int x, int y, int r0, int r1, int c
     uint16_t* p = icon_buf;
     for (int r = r0; r < r1; r++)
         for (int c = 0; c < w; c++)
-            *p++ = icon_pixel(ic, r - it->top, c) ? f : b;
+            *p++ = icon_pixel(ic, r - it->top, c) ? it->f : it->b;
     lcd_draw(x, y + r0, w, r1 - r0, icon_buf);
 }
 
-// Draws the text (with its pictograms) in one transfer for the character line, plus the parts
-// of the pictograms above or below it. Everything is clipped to the screen and to the rows
-// [clip_top, clip_bot). Returns the new x.
-int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, uint16_t bg,
-                int clip_top, int clip_bot)
+// Reads the byte that follows a pictogram or color code at s[i]: its value without the high
+// bit, or -1 (code at the end of the text, or followed by a byte lower than 0x80).
+static int code_param(const uint8_t* s, int n, int i)
+{
+    if (i + 1 >= n || !(s[i + 1] & 0x80)) return -1;
+    return s[i + 1] & 0x7F;
+}
+
+// Draws the text (with its pictograms and color codes) in one transfer for the character line,
+// plus the parts of the pictograms above or below it. Everything is clipped to the screen and
+// to the rows [clip_top, clip_bot). font: P value 0..4. *err: DEC_OK, or DEC_ERR_VALUE for a
+// wrong code in the text (the text is drawn anyway). Returns the new x.
+int render_text(int x, int y, const uint8_t* s, int n, int font, uint16_t fg, uint16_t bg,
+                int clip_top, int clip_bot, int* err)
 {
     text_item_t it[LNK_TEXT_MAX];
-    int big = (scale == 2 || scale == 4);       // 16 x 32 font
-    int ch = CHAR_H * scale;                    // cell height (the same for both fonts)
-    int base = big ? CHAR32_BASE * (scale / 2) : CHAR_BASE * scale;
+    int small = (font == LNK_FONT_SMALL);
+    int big = (font == 2 || font == 4);         // 16 x 32 font
+    int ch = render_cell_h(font);
+    int base = small ? LNK_FONT6_BASE : big ? LNK_FONT32_BASE * (font / 2) : LNK_FONT16_BASE * font;
+    uint16_t kf = SWAP16(fg), kb = SWAP16(bg);  // colors set by K
+    uint16_t f = kf, b = kb;                    // current colors
     int nb = 0, tw = 0, i = 0;
+    *err = DEC_OK;
     while (i < n && nb < LNK_TEXT_MAX) {
         uint8_t c = s[i];
+        if (c == LNK_TXT_FG || c == LNK_TXT_BG) {               // color code
+            int p = code_param(s, n, i);
+            if (p < 0 || p >= LNK_PAL_NB) { *err = DEC_ERR_VALUE; i += (p < 0) ? 1 : 2; continue; }
+            if (c == LNK_TXT_FG) f = SWAP16(palette[p]); else b = SWAP16(palette[p]);
+            i += 2;
+            continue;
+        }
+        if (c == LNK_TXT_KCOL) { f = kf; b = kb; i++; continue; }
         if (c >= LNK_ICON_BOTTOM && c <= LNK_ICON_MIDDLE) {     // pictogram code
-            if (i + 1 >= n || !(s[i + 1] & LNK_ICON_FLAG)) { i++; continue; }
-            const icon_t* ic = icon_get(s[i + 1] & ~LNK_ICON_FLAG);
+            int p = code_param(s, n, i);
+            if (p < 0) { *err = DEC_ERR_VALUE; i++; continue; }
+            const icon_t* ic = icon_get(p);
             i += 2;
             if (ic == NULL) continue;           // not loaded: nothing drawn
             it[nb].kind = ITEM_ICON;
@@ -101,17 +137,19 @@ int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, u
             if (c == LNK_ICON_MIDDLE && ch - ic->h < 0 && (ch - ic->h) % 2) it[nb].top--;
         } else {
             uint32_t cp = utf8_next(s, n, &i);
-            if (big) { it[nb].kind = ITEM_GLYPH32; it[nb].src = font32_get(cp); it[nb].w = CHAR32_W * (scale / 2); }
-            else     { it[nb].kind = ITEM_GLYPH16; it[nb].src = font2_get(cp);  it[nb].w = CHAR_W * scale; }
+            if (small)    { it[nb].kind = ITEM_GLYPH6;  it[nb].src = font6_get(cp);  it[nb].w = LNK_FONT6_W; }
+            else if (big) { it[nb].kind = ITEM_GLYPH32; it[nb].src = font32_get(cp); it[nb].w = LNK_FONT32_W * (font / 2); }
+            else          { it[nb].kind = ITEM_GLYPH16; it[nb].src = font2_get(cp);  it[nb].w = LNK_FONT16_W * font; }
             it[nb].top = 0;
         }
+        it[nb].f = f;
+        it[nb].b = b;
         tw += it[nb].w;
         nb++;
     }
     int new_x = x + tw;
     if (x >= SCREEN_W || nb == 0) return new_x;
     int vis = tw < SCREEN_W - x ? tw : SCREEN_W - x;   // clip right edge
-    uint16_t f = SWAP16(fg), b = SWAP16(bg);
 
     // character line: rows [r0, r1) of the cell
     int r0 = 0, r1 = ch;
@@ -126,7 +164,7 @@ int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, u
             for (int c = 0; c < it[k].w && col < vis; c++, col++) {
                 uint16_t* p = line_buf + col;
                 for (int r = r0; r < r1; r++, p += vis)
-                    *p = item_pixel(&it[k], r, c, scale) ? f : b;
+                    *p = item_pixel(&it[k], r, c, font) ? it[k].f : it[k].b;
             }
         lcd_draw(x, y + r0, vis, lh, line_buf);
     }
@@ -136,13 +174,13 @@ int render_text(int x, int y, const uint8_t* s, int n, int scale, uint16_t fg, u
     for (int k = 0; k < nb && col < vis; col += it[k].w, k++) {
         if (it[k].kind != ITEM_ICON) continue;
         const icon_t* ic = it[k].src;
-        if (it[k].top < 0) icon_part(&it[k], x + col, y, it[k].top, 0, clip_top, clip_bot, f, b);
-        if (it[k].top + ic->h > ch) icon_part(&it[k], x + col, y, ch, it[k].top + ic->h, clip_top, clip_bot, f, b);
+        if (it[k].top < 0) icon_part(&it[k], x + col, y, it[k].top, 0, clip_top, clip_bot);
+        if (it[k].top + ic->h > ch) icon_part(&it[k], x + col, y, ch, it[k].top + ic->h, clip_top, clip_bot);
     }
     return new_x;
 }
 
-void render_fill(int x, int y, int w, int h, uint16_t colour)
+void render_fill(int x, int y, int w, int h, uint16_t color)
 {
     if (x >= SCREEN_W || y >= SCREEN_H) return;
     if (w > SCREEN_W - x) w = SCREEN_W - x;
@@ -150,7 +188,7 @@ void render_fill(int x, int y, int w, int h, uint16_t colour)
     if (w <= 0 || h <= 0) return;
     int strip = LINE_BUF_PIX / w;               // rows per transfer
     if (strip > h) strip = h;
-    uint16_t c = SWAP16(colour);
+    uint16_t c = SWAP16(color);
     lcd_wait_idle();
     for (int i = 0; i < w * strip; i++) line_buf[i] = c;
     for (int r = 0; r < h; r += strip) {        // same content: no wait between strips
@@ -159,7 +197,7 @@ void render_fill(int x, int y, int w, int h, uint16_t colour)
     }
 }
 
-// data: nb_pix groups of x, y, colour (2 bytes each, low byte first)
+// data: nb_pix groups of x, y, color (2 bytes each, low byte first)
 void render_graph(const uint8_t* data, int nb_pix)
 {
     lcd_wait_idle();
@@ -178,7 +216,7 @@ int render_icon_at(int num, int x, int y, uint16_t fg, uint16_t bg)
 {
     const icon_t* ic = icon_get(num);
     if (ic == NULL) return DEC_ERR_VALUE;
-    text_item_t it = { ITEM_ICON, ic->w, 0, ic };
-    icon_part(&it, x, y, 0, ic->h, 0, SCREEN_H, SWAP16(fg), SWAP16(bg));
+    text_item_t it = { ITEM_ICON, ic->w, 0, SWAP16(fg), SWAP16(bg), ic };
+    icon_part(&it, x, y, 0, ic->h, 0, SCREEN_H);
     return DEC_OK;
 }

@@ -18,7 +18,7 @@ void app_main(void)
     decoder_init();
 #if BOOT_TEST
     boot_screen();
-    lcd_wait_idle();                    // the last transfer must end before the SPI slave setup
+    lcd_wait_idle();                    // the last transfer must end before the link setup
 #endif
     link_init();
     printf("lcd_link ready: UART %d bit/s, RX IO%d, RTS IO%d, LCD %d MHz\n",

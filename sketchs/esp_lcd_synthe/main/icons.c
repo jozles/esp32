@@ -18,7 +18,7 @@ int icon_load(const uint8_t* d, int n)
     if (n != 3 + bytes) return DEC_ERR_LEN;
     icon_t* ic = &icons[num];
     int old = ic->bits ? ic->h * ((ic->w + 7) / 8) : 0;
-    if (pool_used - old + bytes > ICON_POOL_BYTES) return DEC_ERR_VALUE;    // memory reserve full
+    if (pool_used - old + bytes > LNK_ICON_POOL_BYTES) return DEC_ERR_VALUE;    // memory reserve full
     uint8_t* b = malloc(bytes);
     if (b == NULL) return DEC_ERR_VALUE;
     memcpy(b, d + 3, bytes);

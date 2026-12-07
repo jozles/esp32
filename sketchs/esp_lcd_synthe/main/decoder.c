@@ -5,14 +5,14 @@
 #include "icons.h"
 #include "decoder.h"
 
-static int      cur_x, cur_y, scale;
+static int      cur_x, cur_y, font;
 static uint16_t fg, bg;
 
 static int rd16(const uint8_t* p) { return p[0] | (p[1] << 8); }
 
 void decoder_init(void)
 {
-    cur_x = 0; cur_y = 0; scale = 1;
+    cur_x = 0; cur_y = 0; font = 1;
     fg = DEF_FG; bg = DEF_BG;
 }
 
@@ -26,14 +26,16 @@ int decoder_process(const uint8_t* buf, int len)
     if (LNK_HDR_SIZE + n > len) return DEC_ERR_TRUNC;
 
     switch (cmd) {
-    case LNK_CMD_TEXT:
+    case LNK_CMD_TEXT: {
         if (n > LNK_TEXT_MAX) return DEC_ERR_LEN;
-        cur_x = render_text(cur_x, cur_y, d, n, scale, fg, bg, 0, SCREEN_H);
-        return DEC_OK;
+        int err;
+        cur_x = render_text(cur_x, cur_y, d, n, font, fg, bg, 0, SCREEN_H, &err);
+        return err;
+    }
     case LNK_CMD_FONT:
         if (n != 1) return DEC_ERR_LEN;
-        if (d[0] < 1 || d[0] > LNK_FONT_MAX) return DEC_ERR_VALUE;
-        scale = d[0];
+        if (d[0] > LNK_FONT_MAX) return DEC_ERR_VALUE;  // 0: small font, 1..4: larger ones
+        font = d[0];
         return DEC_OK;
     case LNK_CMD_POS:
         if (n != 4) return DEC_ERR_LEN;
@@ -57,7 +59,7 @@ int decoder_process(const uint8_t* buf, int len)
     case LNK_CMD_UP:
     case LNK_CMD_DOWN:
         if (n > LNK_TEXT_MAX) return DEC_ERR_LEN;
-        return scroll_push(cmd == LNK_CMD_UP, d, n, scale, fg, bg);
+        return scroll_push(cmd == LNK_CMD_UP, d, n, font, fg, bg);
     case LNK_CMD_BITMAP:
         return icon_load(d, n);
     case LNK_CMD_ICON_AT:
